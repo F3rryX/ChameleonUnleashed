@@ -4,6 +4,8 @@ export const ST25TB = {
   DUMP: 2307,
   WRITE: 2311,
   TYPE: 2000,
+  TYPE_4K: 2001,
+  BLOCKS_4K: 128,
   UID_BYTES: 8,
   BLOCK_BYTES: 4,
   BLOCKS: 16,
@@ -31,8 +33,29 @@ export function st25tbName(uid) {
   if (uid[2] === 0x1b) {
     return 'SRI512 / ST25TB512-AC';
   }
-  return uid[2] >= 0x18 && uid[2] <= 0x1b ? 'SRI512' : 'ST25TB/SRx';
+  if (uid[2] >= 0x18 && uid[2] <= 0x1b) {
+    return 'SRI512';
+  }
+  // 4-Kbit products: SRIX4K 0x00..0x03 and 0x0c..0x0f, ST25TB04K 0x1c..0x1f.
+  const family = uid[2] >> 2;
+  if (family === 0 || family === 3) {
+    return 'SRIX4K';
+  }
+  return family === 7 ? 'ST25TB04K' : 'ST25TB/SRx';
 }
+
+// Identity bytes are MSB-first: family, manufacturer, product.
+export function st25tbIdentityValid(type, [family, manufacturer, product]) {
+  if (family !== 0xd0 || manufacturer !== 2) {
+    return false;
+  }
+  return type === ST25TB.TYPE_4K
+    ? [0, 3, 7].includes(product >> 2)
+    : type === ST25TB.TYPE && product === 0x33;
+}
+
+export const isSt25tb4k = (type) => type === ST25TB.TYPE_4K;
+export const st25tbBlocks = (type) => (isSt25tb4k(type) ? ST25TB.BLOCKS_4K : ST25TB.BLOCKS);
 
 export function st25tbIdentity(data) {
   const [chip_id, blocks, block_size] = data.slice(ST25TB.UID_BYTES);

@@ -39,7 +39,10 @@ function hfName(card) {
 
 export function hfDocument(card) {
   const name = hfName(card);
-  const readable = card.blocks > 0 && card.blocks <= 64 && card.block_size === 4;
+  const readable =
+    card.blocks > 0 &&
+    card.blocks <= (card.protocol === 'st25tb' ? ST25TB.BLOCKS_4K : 64) &&
+    card.block_size === 4;
   const memoryBlocks = readable ? card.blocks : 0;
   let type;
   let kind = 'nfcv';
@@ -48,6 +51,8 @@ export function hfDocument(card) {
     kind = 'st25tb';
     if (name === 'ST25TB512-AT' && card.blocks === ST25TB.BLOCKS) {
       type = ST25TB.TYPE;
+    } else if (['SRIX4K', 'ST25TB04K'].includes(name) && card.blocks === ST25TB.BLOCKS_4K) {
+      type = ST25TB.TYPE_4K;
     }
   } else if (card.protocol === 'nfc_b') {
     kind = 'identity';
@@ -196,7 +201,7 @@ export function restoreHfDocument(doc) {
     (card.blocks !== null && (!Number.isInteger(card.blocks) || card.blocks < 0 || card.blocks > 256)) ||
     (card.protocol === 'st25tb' &&
       (!optionalByte(card.chip_id) ||
-        ![0, ST25TB.BLOCKS].includes(card.blocks) ||
+        ![0, ST25TB.BLOCKS, ST25TB.BLOCKS_4K].includes(card.blocks) ||
         (card.system !== undefined && card.system !== null && !validBytes(card.system, 4))))
   ) {
     throw new Error('Invalid NFC tag identity');
@@ -331,6 +336,56 @@ export function applyHfDefaults(document, chipId) {
     secrets: Array(secretBytes).fill(0)
   };
   document.warnings.push(HF_NOTES.metadata);
+}
+
+const hexBytes = (value, count) => {
+  const parsed = value
+    ?.trim()
+    .split(/\s+/)
+    .map((byte) => (/^[0-9a-f]{2}$/i.test(byte) ? parseInt(byte, 16) : NaN));
+  return parsed?.length === count && parsed.every(isByte) ? parsed : null;
+};
+
+// The shared Flipper codec only knows 512-bit tags, so 4-Kbit files are read here.
+export function importSt25tb4k(text, name) {
+  const fields = new Map();
+  for (const line of text.split(/\r?\n/)) {
+    const split = line.indexOf(': ');
+    if (split > 0 && !line.startsWith('#')) {
+      fields.set(line.slice(0, split), line.slice(split + 2));
+    }
+  }
+  if (
+    fields.get('Device type')?.trim() !== 'ST25TB' ||
+    !['4K', 'X4K'].includes(fields.get('ST25TB Type')?.trim())
+  ) {
+    return null;
+  }
+
+  const uid = hexBytes(fields.get('UID'), 8);
+  const system = hexBytes(fields.get('System OTP Block'), 4);
+  const memory = Array.from({ length: ST25TB.BLOCKS_4K }, (_, block) =>
+    hexBytes(fields.get(`Block ${block}`), 4)
+  );
+  if (!uid || !system || memory.some((block) => !block)) {
+    throw new Error('Invalid ST25TB 4K .nfc file');
+  }
+
+  const document = hfDocument({
+    protocol: 'st25tb',
+    uid,
+    blocks: ST25TB.BLOCKS_4K,
+    block_size: 4,
+    chip_id: null,
+    system
+  });
+  if (document.type !== ST25TB.TYPE_4K) {
+    throw new Error('Unsupported ST25TB 4K identity');
+  }
+  document.name = name;
+  document.memory = memory;
+  document.warnings = [HF_NOTES.missingChipId];
+  return document;
 }
 
 export function hfImageDocument(image, name, warnings = []) {

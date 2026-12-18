@@ -349,7 +349,7 @@ export function studioView(state, { saveDraft, renderRecents, onLfFormat }) {
     $('save-menu').hidden =
       (doc.kind === 'lf' && !doc.memory.length) ||
       doc.kind === 'identity' ||
-      (doc.kind === 'st25tb' && doc.type !== ST25TB.TYPE) ||
+      (doc.kind === 'st25tb' && !doc.type) ||
       (doc.kind === 'nfcv' && !doc.type);
     $('copy-tag').textContent = doc.kind === 'lf' ? 'Program a tag…' : 'Copy to a tag…';
     $('emulate').textContent = emulating ? 'Emulating' : 'Slot & emulate';

@@ -1,5 +1,6 @@
 import { decodeNfcvSlot, encodeNfcvSlot } from './nfcv-slot.mjs';
 import { hex } from '../device/transport.mjs';
+import { st25tbBlocks, st25tbIdentityValid } from '../device/st25tb-protocol.mjs';
 import { decodeDesfireSlot, encodeDesfireSlot } from './desfire.mjs';
 
 export const TYPES = {
@@ -28,6 +29,7 @@ export const TYPES = {
   1107: 'NTAG210',
   1108: 'NTAG212',
   2000: 'ST25TB512-AT',
+  2001: 'ST25TB 4K',
   3000: 'ISO14443-4',
   3001: 'SEOS'
 };
@@ -61,7 +63,7 @@ export function family(type) {
   if ([1500, 1501].includes(type)) {
     return 'nfcv';
   }
-  if (type === 2000) {
+  if (type === 2000 || type === 2001) {
     return 'st25tb';
   }
   return [100, 104, 150, 170, 180, 200, 201, 310].includes(type) ? 'lf' : null;
@@ -107,35 +109,37 @@ export function decodeSlotImage(bytes, name = 'Tag') {
       return decodeNfcvSlot(Array.from(bytes.slice(5)), type, name);
     }
 
+    if (type !== 2000 && type !== 2001) {
+      throw new Error('Invalid ST25TB image');
+    }
+    const blocks = st25tbBlocks(type);
+    const payload = 13 + blocks * 4;
     if (
-      bytes.length !== 82 ||
-      read16(bytes.slice(1, 3)) !== 2000 ||
-      read16(bytes.slice(3, 5)) !== 77 ||
-      bytes[12] !== 0xd0 ||
-      bytes[11] !== 2 ||
-      bytes[10] !== 0x33
+      bytes.length !== payload + 5 ||
+      read16(bytes.slice(3, 5)) !== payload ||
+      !st25tbIdentityValid(type, [bytes[12], bytes[11], bytes[10]])
     ) {
       throw new Error('Invalid ST25TB image');
     }
 
     return {
       name,
-      type: 2000,
+      type,
       kind: 'st25tb',
       unitBytes: 4,
       card: {
         protocol: 'st25tb',
         uid: Array.from(bytes.slice(5, 13)).reverse(),
-        blocks: 16,
+        blocks,
         block_size: 4,
-        chip_id: bytes[81],
-        system: Array.from(bytes.slice(77, 81))
+        chip_id: bytes[payload + 4],
+        system: Array.from(bytes.slice(payload, payload + 4))
       },
-      geometry: { name: 'ST25TB512-AT', blocks: 16 },
-      memory: Array.from({ length: 16 }, (_, block) =>
+      geometry: { name: TYPES[type], blocks },
+      memory: Array.from({ length: blocks }, (_, block) =>
         Array.from(bytes.slice(13 + block * 4, 17 + block * 4))
       ),
-      locks: Array(16).fill(null),
+      locks: Array(blocks).fill(null),
       warnings: []
     };
   }
@@ -232,20 +236,19 @@ export function encodeSlotImage(document) {
   if (document.kind === 'st25tb') {
     const { card, memory } = document;
     const system = card.system ?? document.capture?.system;
+    const blocks = st25tbBlocks(document.type);
     if (
-      document.type !== 2000 ||
+      ![2000, 2001].includes(document.type) ||
       card.protocol !== 'st25tb' ||
       !bytesValid(card.uid) ||
       card.uid.length !== 8 ||
-      card.uid[0] !== 0xd0 ||
-      card.uid[1] !== 2 ||
-      card.uid[2] !== 0x33 ||
+      !st25tbIdentityValid(document.type, card.uid) ||
       !bytesValid(system) ||
       system.length !== 4 ||
       !Number.isInteger(card.chip_id) ||
       card.chip_id < 0 ||
       card.chip_id > 255 ||
-      memory.length !== 16 ||
+      memory.length !== blocks ||
       memory.some((block) => !bytesValid(block) || block.length !== 4)
     ) {
       throw new Error('ST25TB save requires all user blocks and system data');
@@ -253,9 +256,8 @@ export function encodeSlotImage(document) {
 
     return new Uint8Array([
       2,
-      ...be16(2000),
-      0,
-      77,
+      ...be16(document.type),
+      ...be16(13 + blocks * 4),
       ...[...card.uid].reverse(),
       ...memory.flat(),
       ...system,

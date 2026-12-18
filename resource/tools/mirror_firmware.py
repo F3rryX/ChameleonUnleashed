@@ -21,7 +21,9 @@ from web_update import (RECOVERY_START, APPLICATION_START, APPLICATION_END,
                         BOOTLOADER_START, BOOTLOADER_END, SYSTEM_STAGE, SOFTDEVICE_START,
                         IMAGE_VECTOR_SIZE, FLASH_ERASED_BYTE)
 
-SOURCES = (('unleashed', 'Unleashed', 'SecLabz/ChameleonUnleashed'),
+# Forks publish their own releases: CI sets UNLEASHED_REPOSITORY to the repository it runs in.
+UNLEASHED_REPOSITORY = os.environ.get('UNLEASHED_REPOSITORY') or 'SecLabz/ChameleonUnleashed'
+SOURCES = (('unleashed', 'Unleashed', UNLEASHED_REPOSITORY),
            ('official', 'Official', 'RfidResearchGroup/ChameleonUltra'))
 MAX_DOWNLOAD = 128 * 1024 * 1024
 RELEASE_LIMIT = 5

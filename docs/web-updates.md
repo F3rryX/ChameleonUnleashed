@@ -49,3 +49,16 @@ There is no automatic rollback.
 
 Recovery stays available while USB is powered. Without USB power it sleeps after
 five seconds; return to the normal application for tag emulation.
+
+## Publish from a fork
+
+A fork serves its own firmware list and web app from its GitHub Pages site:
+
+1. In the fork, open **Settings → Pages** and select **GitHub Actions** as the source.
+2. Push the commit to publish to the fork's `develop` branch. The workflow builds
+   the firmware, updates the `dev` pre-release and deploys Pages.
+3. Open `https://<user>.github.io/<repository>/app/`, then choose
+   **Device → Firmware update → Development**.
+
+Tagged `v*` releases appear in the stable list. Releases of other repositories are not mirrored
+for the Unleashed entry.

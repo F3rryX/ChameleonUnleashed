@@ -29,7 +29,11 @@ test('family identity preserves geometry and product names', () => {
     [0x1b, 'SRI512 / ST25TB512-AC'],
     [0x18, 'SRI512'],
     [0x1a, 'SRI512'],
-    [0x1c, 'ST25TB/SRx']
+    [0x1c, 'ST25TB04K'],
+    [0x1f, 'ST25TB04K'],
+    [0x00, 'SRIX4K'],
+    [0x0c, 'SRIX4K'],
+    [0x20, 'ST25TB/SRx']
   ]) {
     assert.equal(st25tbName([0xd0, 2, product]), name);
   }

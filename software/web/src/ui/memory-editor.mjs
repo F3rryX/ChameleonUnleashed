@@ -82,11 +82,14 @@ function editorLayout(document) {
   if (document.kind === 'st25tb') {
     const blocks = [...document.memory, document.card.system ?? document.capture?.system ?? null];
     const rows = blocks.map((block, index) => {
-      const systemBlock = index === ST25TB.BLOCKS;
+      const systemBlock = index === document.memory.length;
       let tag = '';
       if (systemBlock) {
         tag = 'sysOTP';
-      } else if (document.type === ST25TB.TYPE && ST25TB.COUNTER_BLOCKS.includes(index)) {
+      } else if (
+        [ST25TB.TYPE, ST25TB.TYPE_4K].includes(document.type) &&
+        ST25TB.COUNTER_BLOCKS.includes(index)
+      ) {
         tag = 'Counter';
       }
 
@@ -94,7 +97,7 @@ function editorLayout(document) {
         block,
         groups: [4],
         divider: systemBlock,
-        number: index < ST25TB.BLOCKS ? rowNumber(index) : String(ST25TB.SYSTEM_BLOCK),
+        number: index < document.memory.length ? rowNumber(index) : String(ST25TB.SYSTEM_BLOCK),
         tag
       };
     });

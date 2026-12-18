@@ -24,8 +24,8 @@ const SETTINGS = ['animation', 'press_a', 'press_b', 'long_a', 'long_b', 'sleep'
 
 // Firmware cannot emulate these HF families while a BLE link is active. The
 // image remains selected and emulation starts once Bluetooth disconnects.
-export const BLE_PAUSED_TYPES = [1500, 1501, 2000];
-const PAUSED_FAMILY = { 1500: 'NFC-V', 1501: 'NFC-V', 2000: 'NFC-B' };
+export const BLE_PAUSED_TYPES = [1500, 1501, 2000, 2001];
+const PAUSED_FAMILY = { 1500: 'NFC-V', 1501: 'NFC-V', 2000: 'NFC-B', 2001: 'NFC-B' };
 
 const glyph = (body) =>
   `<svg class="cu-glyph" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"

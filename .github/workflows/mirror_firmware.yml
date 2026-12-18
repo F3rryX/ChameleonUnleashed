@@ -55,11 +55,16 @@ jobs:
           ref: ${{ steps.publisher.outputs.ref }}
           persist-credentials: false
       - name: Read existing resources without changing gh-pages
+        id: baseline
+        continue-on-error: true
         uses: actions/checkout@v7
         with:
           ref: gh-pages
           path: .cache/baseline
           persist-credentials: false
+      - name: Start from empty resources on the first deployment
+        if: steps.baseline.outcome != 'success'
+        run: mkdir -p .cache/baseline
       - uses: actions/setup-python@v7
         with:
           python-version: '3.12'
@@ -68,6 +73,7 @@ jobs:
       - name: Assemble stable releases and the latest development build
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          UNLEASHED_REPOSITORY: ${{ github.repository }}
         run: |
           python resource/tools/prepare_pages.py --output .cache/site --baseline .cache/baseline
       - uses: actions/configure-pages@v5

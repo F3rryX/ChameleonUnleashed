@@ -1,5 +1,5 @@
 import { desfireDocument, desfireImage, importDesfireImage } from './desfire.mjs';
-import { hfImage, hfImageDocument, captureDocument, restoreHfDocument } from './hf-image.mjs';
+import { hfImage, hfImageDocument, captureDocument, restoreHfDocument, importSt25tb4k } from './hf-image.mjs';
 import { withRuntime } from '../runtime/runtime.mjs';
 import { hex } from '../device/transport.mjs';
 import {
@@ -209,6 +209,10 @@ export function canExportNfc(document) {
 }
 
 export async function importNfc(text, name, signal) {
+  const fourK = importSt25tb4k(text, name);
+  if (fourK) {
+    return fourK;
+  }
   return withRuntime(async (call) => {
     const { image, warnings } = await call({ op: 'import_flipper', text });
     if ([14, 18].includes(image.model)) {

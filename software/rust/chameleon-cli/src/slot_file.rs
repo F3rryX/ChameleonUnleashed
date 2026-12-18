@@ -598,9 +598,8 @@ mod tests {
     }
     #[test]
     fn st25tb_4k_flipper_import_uses_wire_byte_order() {
-        let mut text = String::from(
-            "Device type: ST25TB\nUID: D0 02 00 60 33 81 19 FE\nST25TB Type: X4K\n",
-        );
+        let mut text =
+            String::from("Device type: ST25TB\nUID: D0 02 00 60 33 81 19 FE\nST25TB Type: X4K\n");
         for block in 0..128 {
             text.push_str(&format!("Block {block}: {block:02X} 00 00 FF\n"));
         }
@@ -612,7 +611,9 @@ mod tests {
         assert_eq!(slot.memory[..8], [0xfe, 0x19, 0x81, 0x33, 0x60, 0, 2, 0xd0]);
         assert_eq!(slot.memory[8 + 4 * 127..8 + 4 * 128], [127, 0, 0, 0xff]);
         assert_eq!(slot.memory[520..], [0xff, 0xff, 0xff, 0xfe, 9]);
-        assert!(st25tb_4k_from_flipper("Device type: ST25TB\nST25TB Type: 512AT\n", None).is_none());
+        assert!(
+            st25tb_4k_from_flipper("Device type: ST25TB\nST25TB Type: 512AT\n", None).is_none()
+        );
     }
     #[test]
     fn st25tb_import_requires_explicit_chip_id() {
