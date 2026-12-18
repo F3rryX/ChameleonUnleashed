@@ -21,6 +21,7 @@ pub(crate) fn geometry(id: u16) -> Result<(usize, usize, usize)> {
         1500 => (1, 112, 0),
         1501 => (1, 192, 0),
         2000 => (1, 77, 0),
+        2001 => (1, 525, 0),
         100 => (1, 5, 0),
         104 | 200 => (1, 13, 0),
         150 | 310 => (1, 8, 0),
@@ -94,6 +95,11 @@ impl SlotImage {
         if self.tag_type == 2000 && self.memory[5..8] != [0x33, 2, 0xd0] {
             return Err("Invalid ST25TB512-AT identity".into());
         }
+        if self.tag_type == 2001
+            && (self.memory[6..8] != [2, 0xd0] || !matches!(self.memory[5] >> 2, 0 | 3 | 7))
+        {
+            return Err("Invalid ST25TB 4-Kbit identity".into());
+        }
         if matches!(self.tag_type, 1500 | 1501) {
             let raw = &self.memory;
             if raw[..3] != [0xe0, 4, if self.tag_type == 1500 { 3 } else { 1 }]
@@ -156,14 +162,14 @@ impl Client {
             if write {
                 commands.push(lf_command(id)?);
             }
-        } else if matches!(id, 1500 | 1501 | 2000) {
-            commands.push(if id == 2000 {
+        } else if matches!(id, 1500 | 1501 | 2000 | 2001) {
+            commands.push(if matches!(id, 2000 | 2001) {
                 GET_ST25TB_IMAGE
             } else {
                 GET_NFCV_IMAGE
             });
             if write {
-                commands.push(if id == 2000 {
+                commands.push(if matches!(id, 2000 | 2001) {
                     SET_ST25TB_IMAGE
                 } else {
                     SET_NFCV_IMAGE
@@ -301,9 +307,9 @@ impl Client {
                 }
                 image.memory.drain(..2);
             }
-        } else if matches!(id, 1500 | 1501 | 2000) {
+        } else if matches!(id, 1500 | 1501 | 2000 | 2001) {
             image.memory = self.slot_command(
-                if id == 2000 {
+                if matches!(id, 2000 | 2001) {
                     GET_ST25TB_IMAGE
                 } else {
                     GET_NFCV_IMAGE
@@ -387,7 +393,7 @@ impl Client {
                 }
             }
             else if id<1000 { client.mutate(lf_command(id)?,&image.memory)?; }
-            else if matches!(id,1500|1501|2000) { client.mutate(if id==2000 {SET_ST25TB_IMAGE} else {SET_NFCV_IMAGE},&image.memory)?; }
+            else if matches!(id,1500|1501|2000|2001) { client.mutate(if matches!(id,2000|2001) {SET_ST25TB_IMAGE} else {SET_NFCV_IMAGE},&image.memory)?; }
             else {
                 client.mutate(SET_ACTIVATION,&image.identity)?;
                 for (chunk,bytes) in image.memory[..count*unit].chunks(32*unit).enumerate() {

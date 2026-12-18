@@ -94,7 +94,7 @@ uint32_t fds_hash_bytes(uint32_t,const uint8_t *,size_t);
 ''')
             fixture=(ROOT/'resource/tools/tests/web_slots.c').read_text()
             fixture=fixture.replace('/* PRODUCTION_HASH */',function((ROOT/'firmware/application/src/utils/fds_util.c').read_text(),'fds_hash_bytes'))
-            fixture=fixture.replace('/* PRODUCTION_ST25_SAVE */',function((tags/'hf/nfc_st25tb.c').read_text(),'nfc_st25tb_data_savecb'))
+            fixture=fixture.replace('/* PRODUCTION_ST25_SAVE */','\n'.join(function((tags/'hf/nfc_st25tb.c').read_text(),name) for name in ('nfc_st25tb_record_size','image_size','nfc_st25tb_data_savecb')))
             fixture=fixture.replace('/* PRODUCTION_GEOMETRY */',geometry).replace('/* PRODUCTION_STORAGE */',storage)
             path = directory / 'slots.c'
             path.write_text(fixture)

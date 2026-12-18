@@ -160,8 +160,8 @@ fn all_image_shapes_reject_truncation_and_unknown_versions() {
             image.identity = vec![7, 4, 1, 2, 3, 4, 5, 6, 0x44, 0, 0, 0];
             image.options = vec![0, 0, 0];
         }
-        if id == 2000 {
-            image.memory[5..8].copy_from_slice(&[0x33, 2, 0xd0]);
+        if matches!(id, 2000 | 2001) {
+            image.memory[5..8].copy_from_slice(&[if id == 2000 { 0x33 } else { 0x1f }, 2, 0xd0]);
         }
         if id == 1300 {
             image.memory = vec![

@@ -80,7 +80,7 @@ static tag_specific_type_t tag_specific_type_hf_values[] = {TAG_SPECIFIC_TYPE_HF
 
 bool is_tag_specific_type_valid(tag_specific_type_t tag_type) {
 #if !defined(PROJECT_CHAMELEON_ULTRA)
-    if (tag_type == TAG_TYPE_ST25TB512_AT || tag_type == TAG_TYPE_SLIX_L ||
+    if (TAG_TYPE_IS_ST25TB(tag_type) || tag_type == TAG_TYPE_SLIX_L ||
             tag_type == TAG_TYPE_SLIX) return false;
 #endif
     bool valid = false;
@@ -169,6 +169,7 @@ static tag_base_handler_map_t tag_base_map[] = {
     {TAG_SENSE_HF, TAG_TYPE_SLIX_L, nfc_tag_15_load, nfc_tag_15_save, nfc_tag_15_factory, &m_tag_data_hf},
     {TAG_SENSE_HF, TAG_TYPE_SLIX, nfc_tag_15_load, nfc_tag_15_save, nfc_tag_15_factory, &m_tag_data_hf},
     {TAG_SENSE_HF, TAG_TYPE_ST25TB512_AT, nfc_st25tb_data_loadcb,    nfc_st25tb_data_savecb,      nfc_st25tb_data_factory,      &m_tag_data_hf},
+    {TAG_SENSE_HF, TAG_TYPE_ST25TB4K, nfc_st25tb_data_loadcb,    nfc_st25tb_data_savecb,      nfc_st25tb_data_factory,      &m_tag_data_hf},
 #endif
 };
 
@@ -355,7 +356,8 @@ bool tag_emulation_load_by_buffer(tag_specific_type_t tag_type, bool update_crc)
 static bool load_data_by_tag_type(uint8_t slot, tag_specific_type_t tag_type) {
     if (tag_type == TAG_TYPE_UNDEFINED) return true;
 #if defined(PROJECT_CHAMELEON_ULTRA)
-    if (tag_type == TAG_TYPE_ST25TB512_AT) st25tb_unload();
+    /* A 4-Kbit working image lives in the shared HF buffer that any HF load overwrites. */
+    if (get_sense_type_from_tag_type(tag_type) == TAG_SENSE_HF) st25tb_unload();
     if (tag_type == TAG_TYPE_SLIX_L || tag_type == TAG_TYPE_SLIX) nfc_tag_15_prepare_load();
 #endif
     tag_data_buffer_t *buffer = get_buffer_by_tag_type(tag_type);
@@ -365,7 +367,7 @@ static bool load_data_by_tag_type(uint8_t slot, tag_specific_type_t tag_type) {
     get_fds_map_by_slot_sense_type_for_dump(slot, get_sense_type_from_tag_type(tag_type), &map);
     tag_data_buffer_t image = *buffer;
     if (!fds_read_sync(map.id, map.key, &image.length, image.buffer)) return false;
-    if (tag_type == TAG_TYPE_ST25TB512_AT && image.length != 80) return false;
+    if (TAG_TYPE_IS_ST25TB(tag_type) && image.length != nfc_st25tb_record_size(tag_type)) return false;
 #if defined(PROJECT_CHAMELEON_ULTRA)
     if (tag_type == TAG_TYPE_SLIX_L && image.length != NFCV_IMAGE_SIZE(NFCV_SLIX_L_BLOCKS)) return false;
     if (tag_type == TAG_TYPE_SLIX && image.length != NFCV_IMAGE_SIZE(NFCV_SLIX_BLOCKS)) return false;
@@ -559,7 +561,7 @@ void tag_emulation_sense_switch(tag_sense_type_t type, bool enable) {
                 break;
             }
             nfc_tag_15_sense_switch(false);
-            if (slotConfig.slots[slot].tag_hf == TAG_TYPE_ST25TB512_AT) {
+            if (TAG_TYPE_IS_ST25TB(slotConfig.slots[slot].tag_hf)) {
                 nfc_tag_14a_sense_switch(false);
                 nfc_st25tb_sense_switch(enable && slotConfig.slots[slot].enabled_hf && st25tb_loaded());
                 break;
@@ -721,7 +723,7 @@ bool tag_emulation_rf_only_safe(void) {
     bool supported = (hf >= TAG_TYPE_MIFARE_Mini && hf <= TAG_TYPE_MIFARE_4096) ||
         (hf >= TAG_TYPE_NTAG_213 && hf <= TAG_TYPE_NTAG_212 && hf != TAG_TYPE_MF0ICU2) ||
         hf == TAG_TYPE_DESFIRE ||
-        hf == TAG_TYPE_SLIX_L || hf == TAG_TYPE_SLIX || hf == TAG_TYPE_ST25TB512_AT;
+        hf == TAG_TYPE_SLIX_L || hf == TAG_TYPE_SLIX || TAG_TYPE_IS_ST25TB(hf);
     return config.slots[slot].enabled_hf && supported &&
         (lf == TAG_TYPE_EM410X || lf == TAG_TYPE_UNDEFINED);
 }
@@ -799,7 +801,7 @@ void tag_emulation_slot_set_enable(uint8_t slot, tag_sense_type_t sense_type, bo
         slotConfig.slots[slot].enabled_hf = enable;
 #if defined(PROJECT_CHAMELEON_ULTRA)
         if (slot == tag_emulation_get_slot() &&
-                (slotConfig.slots[slot].tag_hf == TAG_TYPE_ST25TB512_AT ||
+                (TAG_TYPE_IS_ST25TB(slotConfig.slots[slot].tag_hf) ||
                  slotConfig.slots[slot].tag_hf == TAG_TYPE_SLIX_L ||
                  slotConfig.slots[slot].tag_hf == TAG_TYPE_SLIX))
             tag_emulation_sense_switch(TAG_SENSE_HF, enable && get_device_mode() == DEVICE_MODE_TAG);
@@ -847,9 +849,9 @@ void tag_emulation_change_type(uint8_t slot, tag_specific_type_t tag_type) {
     tag_sense_type_t sense_type = get_sense_type_from_tag_type(tag_type);
 #if defined(PROJECT_CHAMELEON_ULTRA)
     bool switching_special = slot == tag_emulation_get_slot() && sense_type == TAG_SENSE_HF &&
-                             (tag_type == TAG_TYPE_ST25TB512_AT || tag_type == TAG_TYPE_SLIX_L ||
+                             (TAG_TYPE_IS_ST25TB(tag_type) || tag_type == TAG_TYPE_SLIX_L ||
                               tag_type == TAG_TYPE_SLIX ||
-                              slotConfig.slots[slot].tag_hf == TAG_TYPE_ST25TB512_AT ||
+                              TAG_TYPE_IS_ST25TB(slotConfig.slots[slot].tag_hf) ||
                               slotConfig.slots[slot].tag_hf == TAG_TYPE_SLIX_L ||
                               slotConfig.slots[slot].tag_hf == TAG_TYPE_SLIX);
     if (switching_special)
@@ -872,7 +874,7 @@ void tag_emulation_change_type(uint8_t slot, tag_specific_type_t tag_type) {
     // After the update is completed, we need to notify the relevant data in the update of the memory
     if (sense_type != TAG_SENSE_NO &&
             (slot == tag_emulation_get_slot() ||
-             (tag_type != TAG_TYPE_ST25TB512_AT && tag_type != TAG_TYPE_SLIX_L &&
+             (!TAG_TYPE_IS_ST25TB(tag_type) && tag_type != TAG_TYPE_SLIX_L &&
               tag_type != TAG_TYPE_SLIX &&
               slotConfig.slots[tag_emulation_get_slot()].tag_hf != TAG_TYPE_SLIX_L &&
               slotConfig.slots[tag_emulation_get_slot()].tag_hf != TAG_TYPE_SLIX))) {
@@ -933,7 +935,7 @@ void tag_emulation_sense_hold(bool hold) {
 }
 
 static bool sync_snapshot_buffer(tag_specific_type_t type, tag_data_buffer_t *buffer) {
-    if (type != TAG_TYPE_ST25TB512_AT && type != TAG_TYPE_SLIX_L && type != TAG_TYPE_SLIX) return true;
+    if (!TAG_TYPE_IS_ST25TB(type) && type != TAG_TYPE_SLIX_L && type != TAG_TYPE_SLIX) return true;
     tag_datas_savecb_t save = get_data_savecb_from_tag_type(type);
     if (!save) return false;
     int length = save(type, buffer);
@@ -953,7 +955,7 @@ uint32_t tag_emulation_place_revision(uint8_t slot, tag_sense_type_t sense) {
     tag_data_buffer_t *buffer = get_buffer_by_tag_type(type);
     if (slot == tag_emulation_get_slot() && buffer) {
         bool resume = !web_link_active &&
-            (type == TAG_TYPE_ST25TB512_AT || type == TAG_TYPE_SLIX_L || type == TAG_TYPE_SLIX) && get_device_mode() != DEVICE_MODE_READER &&
+            (TAG_TYPE_IS_ST25TB(type) || type == TAG_TYPE_SLIX_L || type == TAG_TYPE_SLIX) && get_device_mode() != DEVICE_MODE_READER &&
             !slot_sense_held && slot_sense_requested[sense];
         if (resume) tag_emulation_sense_switch(sense, false);
         // The shortcut already captured the slot before borrowing RF storage.

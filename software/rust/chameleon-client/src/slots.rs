@@ -64,6 +64,7 @@ pub const SLOT_TYPES: &[(u16, &str)] = &[
     (1500, "slix-l"),
     (1501, "slix"),
     (2000, "st25tb512-at"),
+    (2001, "st25tb4k"),
     (100, "em410x"),
     (104, "electra"),
     (150, "pac"),

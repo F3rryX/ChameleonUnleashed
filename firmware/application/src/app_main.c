@@ -928,7 +928,7 @@ static void run_button_function_by_settings(settings_button_function_t sbf) {
                     nrf_gpio_pin_set(HF_ANT_SEL);       // hf ant switch back to tag mode
                     tag_slot_specific_type_t types;
                     tag_emulation_get_specific_types_by_slot(tag_emulation_get_slot(), &types);
-                    if (types.tag_hf == TAG_TYPE_ST25TB512_AT ||
+                    if (TAG_TYPE_IS_ST25TB(types.tag_hf) ||
                             types.tag_hf == TAG_TYPE_SLIX_L || types.tag_hf == TAG_TYPE_SLIX)
                         tag_emulation_sense_switch(TAG_SENSE_HF, true);
                 }

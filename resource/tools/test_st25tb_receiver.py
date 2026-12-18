@@ -216,6 +216,7 @@ class ReceiverTests(unittest.TestCase):
         storage = (RFID / 'nfctag/tag_emulation.c').read_text()
         fixture = (ROOT / 'resource/tools/tests/st25tb_image_write.c').read_text()
         callbacks = '\n'.join(function(st25tb, name) for name in (
+            'nfc_st25tb_record_size', 'image_size', 'image_load',
             'nfc_st25tb_data_loadcb', 'nfc_st25tb_data_savecb'))
         functions = '\n'.join(function(storage, name) for name in (
             'tag_emulation_load_by_buffer', 'load_data_by_tag_type',

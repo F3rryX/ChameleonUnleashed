@@ -6,16 +6,19 @@
 enum { STATUS_SUCCESS = 0x68, STATUS_PAR_ERR = 0x60 };
 typedef struct {
     uint16_t command, status, length;
-    uint8_t data[ST25TB_IMAGE_SIZE];
+    uint8_t data[ST25TB4K_IMAGE_SIZE];
 } data_frame_tx_t;
 static data_frame_tx_t response;
 static bool loaded = true;
 static unsigned image_reads;
 
-static bool nfc_st25tb_get_image(uint8_t image[ST25TB_IMAGE_SIZE]) {
+static unsigned image_size = ST25TB_IMAGE_SIZE;
+
+static unsigned nfc_st25tb_get_image(uint8_t *image, unsigned capacity) {
     image_reads++;
-    for (unsigned i = 0; i < ST25TB_IMAGE_SIZE; i++) image[i] = i;
-    return loaded;
+    assert(capacity >= ST25TB4K_IMAGE_SIZE);
+    for (unsigned i = 0; i < image_size; i++) image[i] = i;
+    return loaded ? image_size : 0;
 }
 
 static data_frame_tx_t *data_frame_make(uint16_t command, uint16_t status,
@@ -39,7 +42,10 @@ int main(void) {
         assert(result->status == STATUS_PAR_ERR && result->length == 0);
         assert(image_reads == 1);
     }
+    image_size = ST25TB4K_IMAGE_SIZE;
+    result = cmd_processor_st25tb_get_image(4310, 0, 0, NULL);
+    assert(result->status == STATUS_SUCCESS && result->length == ST25TB4K_IMAGE_SIZE && image_reads == 2);
     loaded = false;
     result = cmd_processor_st25tb_get_image(4310, 0, 0, NULL);
-    assert(result->status == STATUS_PAR_ERR && result->length == 0 && image_reads == 2);
+    assert(result->status == STATUS_PAR_ERR && result->length == 0 && image_reads == 3);
 }

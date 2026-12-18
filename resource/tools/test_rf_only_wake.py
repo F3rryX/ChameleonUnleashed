@@ -125,6 +125,8 @@ int main(void) {
 #define TAG_TYPE_SLIX_L 1500
 #define TAG_TYPE_SLIX 1501
 #define TAG_TYPE_ST25TB512_AT 2000
+#define TAG_TYPE_ST25TB4K 2001
+#define TAG_TYPE_IS_ST25TB(t) ((t) == TAG_TYPE_ST25TB512_AT || (t) == TAG_TYPE_ST25TB4K)
 #define TAG_TYPE_EM410X 100
 #define TAG_TYPE_UNDEFINED 0
 typedef unsigned tag_specific_type_t;
@@ -143,13 +145,13 @@ int main(void) {
  saved.slots[0].enabled_hf = true;
  unsigned admitted[] = {TAG_TYPE_MIFARE_Mini, TAG_TYPE_MIFARE_4096,
      TAG_TYPE_NTAG_213, TAG_TYPE_NTAG_212, TAG_TYPE_DESFIRE,
-     TAG_TYPE_SLIX_L, TAG_TYPE_SLIX, TAG_TYPE_ST25TB512_AT};
+     TAG_TYPE_SLIX_L, TAG_TYPE_SLIX, TAG_TYPE_ST25TB512_AT, TAG_TYPE_ST25TB4K};
  for (unsigned i = 0; i < sizeof(admitted) / sizeof(admitted[0]); i++) {
   saved.slots[0].tag_hf = admitted[i];
   assert(tag_emulation_rf_only_safe());
  }
 
- unsigned rejected[] = {0, 999, 1004, 1099, TAG_TYPE_MF0ICU2, 1109, 1301, 2001};
+ unsigned rejected[] = {0, 999, 1004, 1099, TAG_TYPE_MF0ICU2, 1109, 1301, 2002};
  for (unsigned i = 0; i < sizeof(rejected) / sizeof(rejected[0]); i++) {
   saved.slots[0].tag_hf = rejected[i];
   assert(!tag_emulation_rf_only_safe());

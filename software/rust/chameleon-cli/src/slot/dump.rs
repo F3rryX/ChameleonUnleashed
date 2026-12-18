@@ -28,6 +28,27 @@ pub(super) fn text(slot: &SlotImage, color: bool) -> Result<String> {
         return Ok(text);
     }
 
+    if slot.tag_type == 2001 {
+        let mut text = String::from("32-bit words · MSB first\n\n");
+        for (index, bytes) in slot.memory[8..520].chunks_exact(4).enumerate() {
+            let role = match index {
+                0..=4 => "OTP",
+                5 | 6 => "Counter",
+                _ => "",
+            };
+            let word = u32::from_le_bytes(bytes.try_into()?);
+            writeln!(
+                text,
+                "{}",
+                ui::word_row(&format!("{index:03}"), Some(word), role, color)
+            )
+            .unwrap();
+        }
+        let word = u32::from_le_bytes(slot.memory[520..524].try_into()?);
+        writeln!(text, "{}", ui::word_row("SYS", Some(word), "sysOTP", color)).unwrap();
+        return Ok(text);
+    }
+
     let model = slot_file::model(slot.tag_type)?;
     // Dump stored memory even when it would fail portable-image validation.
     if model.classic().is_some() {

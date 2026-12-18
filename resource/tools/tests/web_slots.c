@@ -1,5 +1,6 @@
 #include "st25tb/model.h"
 #define ST25TB_RECORD_SIZE 80u
+#define ST25TB4K_RECORD_SIZE 528u
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
@@ -260,6 +261,18 @@ int main(void) {
     assert(!slot_image_decode(encoded,st25_size,(uint8_t *)decoded_words,sizeof(decoded_words),&st25_shape));
     encoded[10]^=1;
     assert(!slot_image_decode(encoded,st25_size-1,(uint8_t *)decoded_words,sizeof(decoded_words),&st25_shape));
+    /* The 4-Kbit image keeps the same explicit-image framing with a 525-byte payload. */
+    memset(image_words,0,sizeof(image_words));
+    st25[7]=0xd0;st25[6]=2;st25[5]=0x00;st25[524]=0x5a;
+    assert(slot_image_encode(TAG_TYPE_ST25TB4K,st25,528,encoded,sizeof(encoded),&st25_size));
+    assert(st25_size==530 && encoded[0]==2 && encoded[529]==0x5a);
+    assert(slot_image_decode(encoded,st25_size,(uint8_t *)decoded_words,sizeof(decoded_words),&st25_shape));
+    assert(st25_shape.type==TAG_TYPE_ST25TB4K && st25_shape.native_bytes==528 && !memcmp(image_words,decoded_words,528));
+    st25[5]=0x33;
+    assert(!slot_image_encode(TAG_TYPE_ST25TB4K,st25,528,encoded,sizeof(encoded),&st25_size));
+    memset(image_words,0,sizeof(image_words));
+    st25[7]=0xd0;st25[6]=2;st25[5]=0x33;st25[76]=0x5a;
+    for(unsigned i=8;i<76;i++)st25[i]=i;
     /* The real model owns live ST25 bytes, separate from the shared buffer. */
     slotConfig.active_slot=0;slotConfig.slots[0].tag_hf=TAG_TYPE_ST25TB512_AT;
     memcpy(hf_buffer.buffer,st25,80);

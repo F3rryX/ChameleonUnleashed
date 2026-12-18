@@ -58,7 +58,16 @@ pub fn load(
             serde_json::from_value(value)?
         }
     } else {
-        let (image, warnings) = flipper::parse_with_warnings(std::str::from_utf8(&bytes)?)?;
+        let text = std::str::from_utf8(&bytes)?;
+        if let Some(slot) = st25tb_4k_from_flipper(text, chip_id) {
+            crate::ui::warning(
+                "Imported image uses default Chameleon activation and emulator settings",
+            );
+            let slot = slot?;
+            slot.validate_load()?;
+            return Ok(slot);
+        }
+        let (image, warnings) = flipper::parse_with_warnings(text)?;
         for warning in warnings {
             crate::ui::warning(warning);
         }
@@ -69,6 +78,49 @@ pub fn load(
     };
     image.validate_load()?;
     Ok(image)
+}
+
+/// The shared Flipper codec has no 4-Kbit model: build the slot image directly.
+/// Returns `None` for any other file so the shared parser reports it.
+fn st25tb_4k_from_flipper(text: &str, chip_id: Option<u8>) -> Option<Result<SlotImage>> {
+    let field = |key: &str| {
+        text.lines()
+            .find_map(|line| line.strip_prefix(key)?.strip_prefix(": "))
+            .map(str::trim)
+    };
+    if field("Device type") != Some("ST25TB") || !matches!(field("ST25TB Type"), Some("4K" | "X4K"))
+    {
+        return None;
+    }
+    Some((|| {
+        let hex = |key: &str, length: usize| -> Result<Vec<u8>> {
+            let value = field(key).ok_or_else(|| format!("Missing {key}"))?;
+            let bytes = value
+                .split_whitespace()
+                .map(|byte| u8::from_str_radix(byte, 16))
+                .collect::<std::result::Result<Vec<_>, _>>()?;
+            if bytes.len() != length {
+                return Err(format!("{key} must contain {length} bytes").into());
+            }
+            Ok(bytes)
+        };
+        let chip_id = chip_id.ok_or(
+            "ST25TB .nfc files omit the Chip ID; supply --chip-id or use a JSON slot backup",
+        )?;
+        let mut memory: Vec<u8> = hex("UID", 8)?.into_iter().rev().collect();
+        for block in 0..128 {
+            memory.extend(hex(&format!("Block {block}"), 4)?);
+        }
+        memory.extend(hex("System OTP Block", 4)?);
+        memory.push(chip_id);
+        Ok(SlotImage {
+            version: 1,
+            tag_type: 2001,
+            identity: vec![],
+            options: vec![],
+            memory,
+        })
+    })())
 }
 
 fn from_type2_capture(
@@ -543,6 +595,24 @@ mod tests {
             let slot = from_image(&image, None).unwrap();
             assert_eq!(to_image(&slot).unwrap(), image, "model {id}");
         }
+    }
+    #[test]
+    fn st25tb_4k_flipper_import_uses_wire_byte_order() {
+        let mut text = String::from(
+            "Device type: ST25TB\nUID: D0 02 00 60 33 81 19 FE\nST25TB Type: X4K\n",
+        );
+        for block in 0..128 {
+            text.push_str(&format!("Block {block}: {block:02X} 00 00 FF\n"));
+        }
+        text.push_str("System OTP Block: FF FF FF FE\n");
+        assert!(st25tb_4k_from_flipper(&text, None).unwrap().is_err());
+        let slot = st25tb_4k_from_flipper(&text, Some(9)).unwrap().unwrap();
+        slot.validate_load().unwrap();
+        assert_eq!(slot.memory.len(), 525);
+        assert_eq!(slot.memory[..8], [0xfe, 0x19, 0x81, 0x33, 0x60, 0, 2, 0xd0]);
+        assert_eq!(slot.memory[8 + 4 * 127..8 + 4 * 128], [127, 0, 0, 0xff]);
+        assert_eq!(slot.memory[520..], [0xff, 0xff, 0xff, 0xfe, 9]);
+        assert!(st25tb_4k_from_flipper("Device type: ST25TB\nST25TB Type: 512AT\n", None).is_none());
     }
     #[test]
     fn st25tb_import_requires_explicit_chip_id() {

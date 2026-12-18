@@ -4,6 +4,7 @@
 #include "nfc_mf1.h"
 #include "nfc_mf0_ntag.h"
 #include "nfc_desfire.h"
+#include "st25tb/model.h"
 #include <stddef.h>
 #include <string.h>
 
@@ -22,11 +23,12 @@ bool slot_image_shape(tag_specific_type_t type, slot_image_shape_t *shape) {
         shape->option_bytes = 7;
         return true;
     }
-    if (type == TAG_TYPE_ST25TB512_AT) {
+    if (type == TAG_TYPE_ST25TB512_AT || type == TAG_TYPE_ST25TB4K) {
         shape->sense = TAG_SENSE_HF;
         shape->unit_bytes = 4;
-        shape->memory_bytes = 64;
-        shape->native_bytes = 80; /* Existing 77-byte image, FDS word padding. */
+        shape->memory_bytes = type == TAG_TYPE_ST25TB4K ? 512 : 64;
+        /* Explicit 77- or 525-byte image, FDS word padding. */
+        shape->native_bytes = type == TAG_TYPE_ST25TB4K ? 528 : 80;
         return true;
     }
     if (type == TAG_TYPE_SLIX_L || type == TAG_TYPE_SLIX) {
@@ -66,8 +68,10 @@ bool slot_image_shape(tag_specific_type_t type, slot_image_shape_t *shape) {
     return true;
 }
 
-static bool st25tb_identity(const uint8_t *image) {
-    return image[7] == 0xd0 && image[6] == 2 && image[5] == 0x33;
+static unsigned st25tb_image_bytes(tag_specific_type_t type) { return type == TAG_TYPE_ST25TB4K ? 525 : 77; }
+
+static bool st25tb_identity(tag_specific_type_t type, const uint8_t *image) {
+    return st25tb_image_valid(type == TAG_TYPE_ST25TB4K, image);
 }
 
 /* Version 1: version, type BE16, unit bytes, memory bytes BE16, UID length,
@@ -83,12 +87,13 @@ bool slot_image_encode(tag_specific_type_t type, const uint8_t *native, size_t n
         wire[0] = 2; write16(wire + 1, type); write16(wire + 3, n);
         memcpy(wire + 5, native, n); *size = n + 5; return true;
     }
-    if (type == TAG_TYPE_ST25TB512_AT) {
+    if (TAG_TYPE_IS_ST25TB(type)) {
         /* Version 2: type BE16, payload length BE16, existing explicit image. */
-        if (capacity < 82 || !st25tb_identity(native)) return false;
-        wire[0] = 2; write16(wire + 1, type); write16(wire + 3, 77);
-        memcpy(wire + 5, native, 77);
-        *size = 82;
+        unsigned n = st25tb_image_bytes(type);
+        if (capacity < n + 5 || !st25tb_identity(type, native)) return false;
+        wire[0] = 2; write16(wire + 1, type); write16(wire + 3, n);
+        memcpy(wire + 5, native, n);
+        *size = n + 5;
         return true;
     }
     if (type == TAG_TYPE_SLIX_L || type == TAG_TYPE_SLIX) {
@@ -146,11 +151,13 @@ bool slot_image_decode(const uint8_t *wire, size_t size, uint8_t *native,
         slot_image_shape(TAG_TYPE_DESFIRE, shape); shape->native_bytes = n;
         memcpy(native, wire + 5, n); return true;
     }
-    if (size == 82 && wire[0] == 2 && read16(wire + 1) == TAG_TYPE_ST25TB512_AT &&
-        read16(wire + 3) == 77 && st25tb_identity(wire + 5)) {
-        if (!slot_image_shape(TAG_TYPE_ST25TB512_AT, shape) || capacity < shape->native_bytes) return false;
+    if (size >= 5 && wire[0] == 2 && TAG_TYPE_IS_ST25TB(read16(wire + 1))) {
+        tag_specific_type_t type = read16(wire + 1);
+        unsigned n = st25tb_image_bytes(type);
+        if (size != n + 5 || read16(wire + 3) != n || !st25tb_identity(type, wire + 5) ||
+                !slot_image_shape(type, shape) || capacity < shape->native_bytes) return false;
         memset(native, 0, shape->native_bytes);
-        memcpy(native, wire + 5, 77);
+        memcpy(native, wire + 5, n);
         return true;
     }
     if (size >= 5 && wire[0] == 2 &&
@@ -162,7 +169,7 @@ bool slot_image_decode(const uint8_t *wire, size_t size, uint8_t *native,
         return true;
     }
     if (size < 9 || wire[0] != 1 || !slot_image_shape(read16(wire + 1), shape) ||
-        (shape->type == TAG_TYPE_DESFIRE || shape->type == TAG_TYPE_ST25TB512_AT || shape->type == TAG_TYPE_SLIX_L || shape->type == TAG_TYPE_SLIX) || shape->native_bytes > capacity || wire[3] != shape->unit_bytes ||
+        (shape->type == TAG_TYPE_DESFIRE || TAG_TYPE_IS_ST25TB(shape->type) || shape->type == TAG_TYPE_SLIX_L || shape->type == TAG_TYPE_SLIX) || shape->native_bytes > capacity || wire[3] != shape->unit_bytes ||
         read16(wire + 4) != shape->memory_bytes || wire[8] != shape->option_bytes) return false;
     unsigned uid_size = wire[6], ats_size = wire[7];
     if (shape->sense == TAG_SENSE_HF ? (uid_size != 4 && uid_size != 7 && uid_size != 10) : (uid_size || ats_size)) return false;

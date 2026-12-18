@@ -8,6 +8,7 @@
 #include "nfctag/tag_base_type.h"
 
 #define ST25TB_RECORD_SIZE 80u
+#define ST25TB4K_RECORD_SIZE 528u
 #define NFCV_SLIX_L_BLOCKS 8u
 #define NFCV_SLIX_BLOCKS 32u
 #define NFCV_IMAGE_SIZE(blocks) (16u + (blocks) * 4u)
@@ -186,7 +187,7 @@ int main(void) {
     image[76] = 7;
     sensing = true;
     unsigned reads_before = reads;
-    assert(nfc_st25tb_set_image(image));
+    assert(nfc_st25tb_set_image(image, sizeof(image)));
     assert_lf_unchanged(loads_before, saved_lf_crc);
     assert(reads == reads_before && sensing);
     assert(memcmp(hf_ram, image, sizeof(image)) == 0);
@@ -206,7 +207,7 @@ int main(void) {
         memcpy(saved_hf_ram, hf_ram, sizeof(hf_ram));
         fail_write = true;
         image[8]++;
-        assert(!nfc_st25tb_set_image(image));
+        assert(!nfc_st25tb_set_image(image, sizeof(image)));
         assert(sensing == (bool)resume && hf_crc == saved_hf_crc);
         assert(memcmp(hf_ram, saved_hf_ram, sizeof(hf_ram)) == 0);
         assert(st25tb_save(image) && memcmp(image, loaded_image, sizeof(image)) == 0);
@@ -217,20 +218,20 @@ int main(void) {
     writes_before = writes;
     unsigned changes_before = sense_changes;
     no_hf_buffer = true;
-    assert(!nfc_st25tb_set_image(image));
+    assert(!nfc_st25tb_set_image(image, sizeof(image)));
     no_hf_buffer = false;
     hf_buffer.length = ST25TB_RECORD_SIZE - 1;
-    assert(!nfc_st25tb_set_image(image));
+    assert(!nfc_st25tb_set_image(image, sizeof(image)));
     hf_buffer.length = sizeof(hf_ram);
-    assert(!nfc_st25tb_set_image(NULL));
+    assert(!nfc_st25tb_set_image(NULL, sizeof(image)));
     image[5] = 0;
-    assert(!nfc_st25tb_set_image(image));
+    assert(!nfc_st25tb_set_image(image, sizeof(image)));
     image[5] = 0x33;
     assert(writes == writes_before && sense_changes == changes_before);
     // Reader mode must not restart HF emulation.
     mode = DEVICE_MODE_READER;
     sensing = false;
-    assert(nfc_st25tb_set_image(image) && !sensing);
+    assert(nfc_st25tb_set_image(image, sizeof(image)) && !sensing);
     assert_lf_unchanged(loads_before, saved_lf_crc);
     writes_before = writes;
     assert(save_data_by_tag_type(0, TAG_TYPE_EM410X));

@@ -142,7 +142,8 @@ chameleon slot clear 2 --hf --yes
   If busy, remove the reader and retry.
 
 Use JSON for backups: it retains activation data, settings and reserved bytes;
-LF requires it. ST25TB `.nfc` import needs `--chip-id N`. Nonzero Type 2
+LF requires it. ST25TB `.nfc` import needs `--chip-id N`; 4-Kbit images (`4K`, `X4K`)
+load into the `st25tb4k` model. Nonzero Type 2
 authentication/tearing flags cannot be restored over serial; keep their JSON backup.
 Native persistence and RF still need qualification.
 

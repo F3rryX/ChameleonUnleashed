@@ -1204,13 +1204,14 @@ static data_frame_tx_t *cmd_processor_set_slot_data_default(uint16_t cmd, uint16
 #if defined(PROJECT_CHAMELEON_ULTRA)
 static data_frame_tx_t *cmd_processor_st25tb_get_image(uint16_t cmd, uint16_t status, uint16_t length, uint8_t *data) {
     if (length) return data_frame_make(cmd, STATUS_PAR_ERR, 0, NULL);
-    uint8_t image[ST25TB_IMAGE_SIZE];
-    if (!nfc_st25tb_get_image(image)) return data_frame_make(cmd, STATUS_PAR_ERR, 0, NULL);
-    return data_frame_make(cmd, STATUS_SUCCESS, sizeof(image), image);
+    uint8_t image[ST25TB4K_IMAGE_SIZE];
+    unsigned size = nfc_st25tb_get_image(image, sizeof(image));
+    if (!size) return data_frame_make(cmd, STATUS_PAR_ERR, 0, NULL);
+    return data_frame_make(cmd, STATUS_SUCCESS, size, image);
 }
 
 static data_frame_tx_t *cmd_processor_st25tb_set_image(uint16_t cmd, uint16_t status, uint16_t length, uint8_t *data) {
-    if (length != ST25TB_IMAGE_SIZE || !nfc_st25tb_set_image(data))
+    if (!nfc_st25tb_set_image(data, length))
         return data_frame_make(cmd, STATUS_PAR_ERR, 0, NULL);
     return data_frame_make(cmd, STATUS_SUCCESS, 0, NULL);
 }

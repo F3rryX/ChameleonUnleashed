@@ -12,6 +12,7 @@
 #include <string.h>
 
 #define ST25TB_RECORD_SIZE 80u
+#define ST25TB4K_RECORD_SIZE 528u
 
 #if defined(PROJECT_CHAMELEON_ULTRA)
 extern volatile bool g_usb_led_marquee_enable;
@@ -55,51 +56,96 @@ static void watch_field(void) {
 }
 #endif
 
+uint16_t nfc_st25tb_record_size(tag_specific_type_t type) {
+    return type == TAG_TYPE_ST25TB512_AT ? ST25TB_RECORD_SIZE : type == TAG_TYPE_ST25TB4K ? ST25TB4K_RECORD_SIZE : 0;
+}
+
+static unsigned image_size(tag_specific_type_t type) {
+    return type == TAG_TYPE_ST25TB4K ? ST25TB4K_IMAGE_SIZE : ST25TB_IMAGE_SIZE;
+}
+
+static bool image_load(tag_specific_type_t type, tag_data_buffer_t *buffer) {
+    if (type != TAG_TYPE_ST25TB4K) {
+        return st25tb_load(buffer->buffer);
+    }
+    /* Only this slot's HF data is resident, so the unused buffer tail holds the live image. */
+    tag_data_buffer_t *shared = get_buffer_by_tag_type(type);
+    if (!shared || shared->buffer != buffer->buffer || shared->length < ST25TB4K_WORK_OFFSET + ST25TB4K_IMAGE_SIZE) {
+        return false;
+    }
+    return st25tb_load_4k(buffer->buffer, buffer->buffer + ST25TB4K_WORK_OFFSET);
+}
+
 int nfc_st25tb_data_loadcb(tag_specific_type_t type, tag_data_buffer_t *buffer) {
-    if (type != TAG_TYPE_ST25TB512_AT || buffer->length < ST25TB_RECORD_SIZE || buffer->buffer[77] ||
-        buffer->buffer[78] || buffer->buffer[79] || !st25tb_load(buffer->buffer)) {
+    unsigned record = nfc_st25tb_record_size(type);
+    if (!record || buffer->length < record) {
         st25tb_unload();
         return 0;
     }
-    return ST25TB_RECORD_SIZE;
+    for (unsigned i = image_size(type); i < record; i++) {
+        if (buffer->buffer[i]) {
+            st25tb_unload();
+            return 0;
+        }
+    }
+    if (!image_load(type, buffer)) {
+        st25tb_unload();
+        return 0;
+    }
+    return record;
 }
 
 int nfc_st25tb_data_savecb(tag_specific_type_t type, tag_data_buffer_t *buffer) {
-    if (type != TAG_TYPE_ST25TB512_AT || buffer->length < ST25TB_RECORD_SIZE || !st25tb_save(buffer->buffer)) {
+    unsigned record = nfc_st25tb_record_size(type);
+    bool saved = type == TAG_TYPE_ST25TB4K ? st25tb_save_4k(buffer->buffer) : st25tb_save(buffer->buffer);
+    if (!record || buffer->length < record || !saved) {
         return 0;
     }
-    memset(buffer->buffer + ST25TB_IMAGE_SIZE, 0, ST25TB_RECORD_SIZE - ST25TB_IMAGE_SIZE);
-    return ST25TB_RECORD_SIZE;
+    memset(buffer->buffer + image_size(type), 0, record - image_size(type));
+    return record;
 }
 
 bool nfc_st25tb_data_factory(uint8_t slot, tag_specific_type_t type) {
-    if (type != TAG_TYPE_ST25TB512_AT) {
+    unsigned record = nfc_st25tb_record_size(type);
+    if (!record) {
         return false;
     }
-    uint8_t image[ST25TB_RECORD_SIZE] = {0};
-    image[5] = 0x33;
-    image[6] = 0x02;
+    uint8_t image[ST25TB4K_RECORD_SIZE] = {0};
     image[7] = 0xd0;
+    image[6] = 0x02;
+    if (type == TAG_TYPE_ST25TB4K) {
+        /* Erased 04K: counter 5 starts at FFFFFFFE, everything else at FF. */
+        memset(image + 8, 0xff, 4 * ST25TB4K_BLOCK_COUNT + 4);
+        image[8 + 4 * 5] = 0xfe;
+        image[5] = 0x1f;
+    } else {
+        image[5] = 0x33;
+    }
     fds_slot_record_map_t map;
     get_fds_map_by_slot_sense_type_for_dump(slot, TAG_SENSE_HF, &map);
-    return fds_write_sync(map.id, map.key, sizeof(image), image);
+    return fds_write_sync(map.id, map.key, record, image);
 }
 
-bool nfc_st25tb_set_image(const uint8_t data[ST25TB_IMAGE_SIZE]) {
+bool nfc_st25tb_set_image(const uint8_t *data, unsigned length) {
     uint8_t slot = tag_emulation_get_slot();
     tag_slot_specific_type_t types;
     tag_emulation_get_specific_types_by_slot(slot, &types);
-    if (types.tag_hf != TAG_TYPE_ST25TB512_AT || !data || data[5] != 0x33 || data[6] != 0x02 || data[7] != 0xd0) {
+    if (!TAG_TYPE_IS_ST25TB(types.tag_hf) || !data || length != image_size(types.tag_hf)) {
+        return false;
+    }
+    /* Reject invalid identities before touching flash. */
+    if (!st25tb_image_valid(types.tag_hf == TAG_TYPE_ST25TB4K, data)) {
         return false;
     }
 
     tag_data_buffer_t *buffer = get_buffer_by_tag_type(types.tag_hf);
-    if (!buffer || buffer->length < ST25TB_RECORD_SIZE) {
+    unsigned record_size = nfc_st25tb_record_size(types.tag_hf);
+    if (!buffer || buffer->length < record_size) {
         return false;
     }
 
-    uint8_t record[ST25TB_RECORD_SIZE] = {0};
-    memcpy(record, data, ST25TB_IMAGE_SIZE);
+    uint8_t record[ST25TB4K_RECORD_SIZE] = {0};
+    memcpy(record, data, length);
     fds_slot_record_map_t map;
     get_fds_map_by_slot_sense_type_for_dump(slot, TAG_SENSE_HF, &map);
 #if defined(PROJECT_CHAMELEON_ULTRA)
@@ -108,12 +154,12 @@ bool nfc_st25tb_set_image(const uint8_t data[ST25TB_IMAGE_SIZE]) {
     bool was_sensing = false;
 #endif
     nfc_st25tb_sense_switch(false);
-    if (!fds_write_sync(map.id, map.key, sizeof(record), record)) {
+    if (!fds_write_sync(map.id, map.key, record_size, record)) {
         nfc_st25tb_sense_switch(was_sensing);
         return false;
     }
     // Reload only HF: LF may contain edits that have not been saved to flash.
-    memcpy(buffer->buffer, record, sizeof(record));
+    memcpy(buffer->buffer, record, record_size);
     bool loaded = tag_emulation_load_by_buffer(types.tag_hf, true);
     if (loaded && get_device_mode() == DEVICE_MODE_TAG) {
         tag_emulation_sense_switch(TAG_SENSE_HF, true);
@@ -121,10 +167,14 @@ bool nfc_st25tb_set_image(const uint8_t data[ST25TB_IMAGE_SIZE]) {
     return loaded;
 }
 
-bool nfc_st25tb_get_image(uint8_t image[ST25TB_IMAGE_SIZE]) {
+unsigned nfc_st25tb_get_image(uint8_t *image, unsigned capacity) {
     tag_slot_specific_type_t types;
     tag_emulation_get_specific_types_by_slot(tag_emulation_get_slot(), &types);
-    return types.tag_hf == TAG_TYPE_ST25TB512_AT && st25tb_save(image);
+    if (!TAG_TYPE_IS_ST25TB(types.tag_hf) || capacity < image_size(types.tag_hf)) {
+        return 0;
+    }
+    bool saved = types.tag_hf == TAG_TYPE_ST25TB4K ? st25tb_save_4k(image) : st25tb_save(image);
+    return saved ? image_size(types.tag_hf) : 0;
 }
 
 void nfc_st25tb_sense_switch(bool enable) {
