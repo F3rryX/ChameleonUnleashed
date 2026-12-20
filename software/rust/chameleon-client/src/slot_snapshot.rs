@@ -63,7 +63,7 @@ fn decode(bytes: &[u8]) -> Result<SlotImage> {
         options: vec![],
         memory: vec![],
     };
-    if bytes[0] == 2 && matches!(id, 1300 | 1500 | 1501 | 2000) {
+    if bytes[0] == 2 && matches!(id, 1300 | 1500 | 1501 | 2000 | 2001) {
         let length = u16::from_be_bytes([bytes[3], bytes[4]]) as usize;
         if bytes.len() != length + 5 {
             return Err("Truncated slot image payload".into());
@@ -174,7 +174,7 @@ mod tests {
 
     #[test]
     fn v2_envelopes_keep_legacy_payloads_and_reject_truncated_or_unknown_images() {
-        for id in [1300u16, 1500, 1501, 2000] {
+        for id in [1300u16, 1500, 1501, 2000, 2001] {
             let mut payload = match id {
                 1300 => vec![
                     7, 4, 1, 2, 3, 4, 5, 6, 0, 10, 0, 0, b'D', b'F', b'U', b'1', 0x44, 3, 0x20, 2,
@@ -182,10 +182,11 @@ mod tests {
                 ],
                 1500 => vec![0; 112],
                 1501 => vec![0; 192],
+                2001 => vec![0; 525],
                 _ => vec![0; 77],
             };
-            if id == 2000 {
-                payload[5..8].copy_from_slice(&[0x33, 2, 0xd0]);
+            if matches!(id, 2000 | 2001) {
+                payload[5..8].copy_from_slice(&[if id == 2000 { 0x33 } else { 0x1f }, 2, 0xd0]);
             } else if matches!(id, 1500 | 1501) {
                 payload[..4].copy_from_slice(&[0xe0, 4, if id == 1500 { 3 } else { 1 }, 0x10]);
             }
