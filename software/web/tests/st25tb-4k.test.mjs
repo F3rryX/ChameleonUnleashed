@@ -56,3 +56,32 @@ test('slot image uses the firmware wire layout with a 525-byte payload', () => {
   wrong[10] = 0x33;
   assert.throws(() => decodeSlotImage(wrong, 'card'), /Invalid ST25TB/);
 });
+
+test('4-Kbit reader windows merge into one complete capture', async () => {
+  const { decodeSnapshot, mergeSnapshot } = await import('../src/device/hf-reader.mjs');
+  const uid = [0xd0, 2, 0, 1, 2, 3, 4, 5];
+  const card = { protocol: 'st25tb', uid, blocks: 128, block_size: 4 };
+  const window = (first, last, result, system) => {
+    const data = new Uint8Array(24 + 128 * 6);
+    data.set([1, 2, result, 0, ...uid, 0, 128, 4, system ? 8 : 0]);
+    data[19] = 0x5a;
+    if (system) {
+      data.fill(0xfe, 20, 24);
+    }
+    for (let block = first; block < last; block++) {
+      data[24 + block * 6] = 1;
+      data.fill(block, 26 + block * 6, 30 + block * 6);
+    }
+    return decodeSnapshot(data, card);
+  };
+
+  const first = window(0, 90, 2, false);
+  assert.equal(first.deadline, true);
+  assert.equal(first.memory[90], null);
+  const merged = mergeSnapshot(first, window(90, 128, 1, true));
+  assert.equal(merged.complete, true);
+  assert.equal(merged.deadline, false);
+  assert.deepEqual(merged.memory[127], [127, 127, 127, 127]);
+  assert.deepEqual(merged.system, [254, 254, 254, 254]);
+  assert.equal(mergeSnapshot(first, window(0, 90, 2, false)).complete, false);
+});

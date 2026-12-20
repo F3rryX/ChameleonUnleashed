@@ -1,4 +1,5 @@
 #include "hf_reader.h"
+#include <string.h>
 #include "st25tb_reader.h"
 #include "hf_radio.h"
 #include "st25tb_tearoff.h"
@@ -71,7 +72,8 @@ uint16_t hf_reader_command(uint16_t command, uint16_t length, const uint8_t *dat
     bool authenticated = (command == DATA_CMD_HF15_GET_SYSTEM_INFO ||
         command == DATA_CMD_HF15_READ_BLOCK || command == DATA_CMD_HF15_DUMP ||
         command == DATA_CMD_HF15_SECURITY || command == DATA_CMD_HF15_WRITE_BLOCK) && length == expected + 4;
-    if ((length != expected && !authenticated) || (length && !data) || !output ||
+    bool dump_start = command == DATA_CMD_ST25TB_DUMP && length == ST25TB_DUMP_REQUEST_START_BYTES;
+    if ((length != expected && !authenticated && !dump_start) || (length && !data) || !output ||
             capacity < HF_READER_OUTPUT_BYTES) {
         return STATUS_PAR_ERR;
     }
@@ -88,7 +90,7 @@ uint16_t hf_reader_command(uint16_t command, uint16_t length, const uint8_t *dat
              (unsigned)data[NFCV_REQUEST_BLOCK_OFFSET] + data[NFCV_REQUEST_COUNT_OFFSET] > NFCV_ADDRESSABLE_BLOCKS))
         return STATUS_PAR_ERR;
     if (command == DATA_CMD_ST25TB_READ_BLOCK &&
-            data[ST25TB_REQUEST_BLOCK_OFFSET] >= ST25TB_BLOCK_COUNT &&
+            data[ST25TB_REQUEST_BLOCK_OFFSET] >= ST25TB_BLOCK_COUNT_4K &&
             data[ST25TB_REQUEST_BLOCK_OFFSET] != ST25TB_SYSTEM_BLOCK)
         return STATUS_PAR_ERR;
     if (command == DATA_CMD_ST25TB_WRITE_BLOCK &&
@@ -97,6 +99,13 @@ uint16_t hf_reader_command(uint16_t command, uint16_t length, const uint8_t *dat
         return STATUS_PAR_ERR;
     if (command == DATA_CMD_ST25TB_TEAROFF)
         return st25tb_tearoff_command(data, output, size);
+    uint8_t dump_request[ST25TB_DUMP_REQUEST_START_BYTES];
+    if (command == DATA_CMD_ST25TB_DUMP) {
+        /* The reader always sees the first block to read; plain dumps start at zero. */
+        memcpy(dump_request, data, ST25TB_UID_BYTES);
+        dump_request[ST25TB_REQUEST_BLOCK_OFFSET] = dump_start ? data[ST25TB_REQUEST_BLOCK_OFFSET] : 0;
+        data = dump_request;
+    }
     if (get_device_mode() != DEVICE_MODE_READER) return STATUS_DEVICE_MODE_ERROR;
     if (m_is_field_on || nfca_session_active()) return STATUS_BUSY;
     bool vicinity = command == DATA_CMD_HF15_INVENTORY ||

@@ -142,7 +142,7 @@ static uint16_t read_command(uint16_t command) {
 }
 
 int main(void) {
-    assert(read_block(16, 9) == STATUS_PAR_ERR);
+    assert(read_block(128, 9) == STATUS_PAR_ERR);
     assert(read_block(0, 8) == STATUS_PAR_ERR);
     device_mode = 0;
     assert(read_block(0, 9) == STATUS_DEVICE_MODE_ERROR);

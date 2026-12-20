@@ -208,7 +208,7 @@ export function decodeSnapshot(data, card) {
     data[14] !== 4 ||
     data[15] & ~15 ||
     !blocks ||
-    blocks > 64 ||
+    blocks > 128 ||
     blocks !== card.blocks ||
     data.length !== 24 + blocks * 6 ||
     Array.from(data.slice(4, 12)).join() !== card.uid.join() ||
@@ -254,6 +254,56 @@ export function decodeSnapshot(data, card) {
   };
 }
 
+const MAX_DUMP_WINDOWS = 12;
+
+// A 4-Kbit dump exceeds one reader window: resume from the first unread block.
+export function mergeSnapshot(base, window) {
+  const memory = base.memory.map((block, index) => block ?? window.memory[index]);
+  const locks = base.locks.map((lock, index) => (base.memory[index] ? lock : window.locks[index]));
+  const system = base.system ?? window.system;
+  const complete = memory.every(knownBlock) && !!system;
+  return {
+    ...base,
+    memory,
+    locks,
+    system,
+    complete,
+    deadline: !complete && window.deadline,
+    status: complete ? 0 : window.status
+  };
+}
+
+async function resume4k(device, card, first, document, onUpdate) {
+  let snapshot = first;
+  for (let window = 1; window < MAX_DUMP_WINDOWS && !snapshot.complete && snapshot.deadline; window++) {
+    if (device.signal?.aborted) {
+      break;
+    }
+    const unread = snapshot.memory.findIndex((block) => !block);
+    const known = (value) => value.memory.filter(Boolean).length + (value.system ? 1 : 0);
+    onUpdate(
+      { ...document, memory: snapshot.memory },
+      `Reading tag: ${known(snapshot)} of ${card.blocks + 1} blocks…`
+    );
+    const reply = await device.dump(ST25TB.DUMP, [...card.uid, unread < 0 ? card.blocks - 1 : unread]);
+    if (reply.data.length < 24) {
+      break;
+    }
+    const next = decodeSnapshot(reply.data, card);
+    if (reply.status !== 0) {
+      next.complete = false;
+      next.status = reply.status;
+    }
+    const merged = mergeSnapshot(snapshot, next);
+    const progress = known(merged) > known(snapshot);
+    snapshot = merged;
+    if (!progress) {
+      break;
+    }
+  }
+  return snapshot;
+}
+
 export async function readHf(
   device,
   source,
@@ -290,7 +340,8 @@ export async function readHf(
   }
 
   onUpdate(document, 'Reading tag; Stop waits for this bounded dump…');
-  const reply = await device.dump(card.protocol === 'st25tb' ? ST25TB.DUMP : COMMAND.NFCV_DUMP, payload);
+  const command = card.protocol === 'st25tb' ? ST25TB.DUMP : COMMAND.NFCV_DUMP;
+  const reply = await device.dump(command, payload);
   if (reply.data.length < 24) {
     if (reply.status === 0) {
       throw new Error('Truncated reader snapshot');
@@ -302,10 +353,13 @@ export async function readHf(
     throw error;
   }
 
-  const snapshot = decodeSnapshot(reply.data, card);
+  let snapshot = decodeSnapshot(reply.data, card);
   if (reply.status !== 0) {
     snapshot.complete = false;
     snapshot.status = reply.status;
+  }
+  if (card.blocks === ST25TB.BLOCKS_4K) {
+    snapshot = await resume4k(device, card, snapshot, document, onUpdate);
   }
 
   document.capture = snapshot;

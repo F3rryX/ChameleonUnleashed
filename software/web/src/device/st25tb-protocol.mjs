@@ -61,7 +61,7 @@ export function st25tbIdentity(data) {
   const [chip_id, blocks, block_size] = data.slice(ST25TB.UID_BYTES);
   if (
     data.length !== ST25TB.IDENTITY_BYTES ||
-    ![0, ST25TB.BLOCKS].includes(blocks) ||
+    ![0, ST25TB.BLOCKS, ST25TB.BLOCKS_4K].includes(blocks) ||
     block_size !== ST25TB.BLOCK_BYTES
   ) {
     return null;

@@ -119,8 +119,9 @@ function validateCapture(capture) {
     !validBytes(capture.uid, 8) ||
     !Array.isArray(capture.memory) ||
     !capture.memory.length ||
-    capture.memory.length > 64 ||
-    (capture.protocol === 'st25tb' && capture.memory.length !== ST25TB.BLOCKS) ||
+    capture.memory.length > 128 ||
+    (capture.protocol === 'nfc_v' && capture.memory.length > 64) ||
+    (capture.protocol === 'st25tb' && ![ST25TB.BLOCKS, ST25TB.BLOCKS_4K].includes(capture.memory.length)) ||
     capture.memory.some((block) => block !== null && !knownBlock(block)) ||
     !Array.isArray(capture.locks) ||
     capture.locks.length !== capture.memory.length ||

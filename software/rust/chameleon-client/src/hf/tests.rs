@@ -169,6 +169,57 @@ fn tearoff_wire_request(uid: [u8; 8]) -> Vec<u8> {
     request
 }
 
+fn window_4k(uid: [u8; 8], first: usize, last: usize, result: u8, system: bool) -> Vec<u8> {
+    let mut data = vec![0; 24 + 128 * 6];
+    data[..4].copy_from_slice(&[1, 2, result, 0]);
+    data[4..12].copy_from_slice(&uid);
+    data[12..16].copy_from_slice(&[0, 128, 4, if system { 8 } else { 0 }]);
+    data[19] = 0x5a;
+    if system {
+        data[20..24].fill(0xfe);
+    }
+    for block in first..last {
+        let entry = &mut data[24 + block * 6..30 + block * 6];
+        entry[0] = 1;
+        entry[2..].fill(block as u8);
+    }
+    data
+}
+
+#[test]
+fn st25tb_4k_dump_resumes_from_the_first_unread_block_until_complete() {
+    let uid = [0xd0, 2, 0, 1, 2, 3, 4, 5];
+    let mut identity = uid.to_vec();
+    identity.extend([0x5a, 128, 4]);
+    let request = |start: u8| [uid.to_vec(), vec![start]].concat();
+    let (mut client, worker) = device(vec![
+        (GET_MODE, vec![], 0x68, vec![1]),
+        (ST25TB_INFO, vec![], 0, identity),
+        (ST25TB_DUMP, request(0), 0, window_4k(uid, 0, 90, 2, false)),
+        (
+            ST25TB_DUMP,
+            request(90),
+            0,
+            window_4k(uid, 90, 128, 1, true),
+        ),
+    ]);
+    client.capabilities.extend([ST25TB_INFO, ST25TB_DUMP]);
+    {
+        let mut reader = HfReader::begin(&mut client).unwrap();
+        let tag = reader.st25tb().unwrap();
+        assert_eq!(tag.name(), "ST25TB/SRx");
+        let snapshot = reader.dump(&tag).unwrap();
+        assert!(snapshot.complete && !snapshot.deadline && snapshot.status == 0);
+        assert_eq!(snapshot.memory.len(), 128);
+        assert_eq!(snapshot.memory[89], Some([89; 4]));
+        assert_eq!(snapshot.memory[127], Some([127; 4]));
+        assert_eq!(snapshot.system, Some([0xfe; 4]));
+        reader.finish().unwrap();
+    }
+    drop(client);
+    worker.join().unwrap();
+}
+
 #[test]
 fn tearoff_reset_check_uses_the_fixed_read_only_request() {
     let uid = [0xd0, 2, 0x33, 1, 2, 3, 4, 5];

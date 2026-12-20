@@ -392,7 +392,7 @@ int main(void) {
     step=1000;test_dwt.CYCCNT=0;
     geometry_blocks=64;request[9]=64;multiple_reads=single_reads=0;
     assert(hf_reader_command(DATA_CMD_HF15_DUMP,11,request,output,sizeof(output),&size)==0);
-    assert(size==HF_READER_OUTPUT_BYTES && output[2]==0 && multiple_reads==13 && single_reads==0);
+    assert(size==HF_READER_HEADER_BYTES+HF_READER_UNIT_BYTES*HF_READER_MAX_BLOCKS && output[2]==0 && multiple_reads==13 && single_reads==0);
     assert(output[24+63*6]==1 && output[26+63*6]==63);
     geometry_blocks=8;request[9]=8;test_dwt.CYCCNT=0;multiple_reads=single_reads=0;
     assert(hf_reader_command(DATA_CMD_HF15_DUMP,11,request,output,sizeof(output),&size)==0);
@@ -452,7 +452,20 @@ int main(void) {
     first_crc=1;
     assert(hf_reader_command(DATA_CMD_ST25TB_INFO,0,NULL,output,sizeof(output),&size)==STATUS_HF_ERR_CRC);
     first_crc=0;
+    for (unsigned i=0;i<3;i++) {
+        uid_b[2]=(uint8_t[]){0x1f,0x00,0x0c}[i];
+        assert(hf_reader_command(DATA_CMD_ST25TB_INFO,0,NULL,output,sizeof(output),&size)==0);
+        assert(output[9]==128);
+    }
     uid_b[2]=0x1f;
+    uint8_t resumed[9];
+    memcpy(resumed,uid_b,8);resumed[8]=125;
+    assert(hf_reader_command(DATA_CMD_ST25TB_DUMP,9,resumed,output,sizeof(output),&size)==0);
+    assert(size==HF_READER_HEADER_BYTES+HF_READER_UNIT_BYTES*128 && output[12]==0 && output[13]==128);
+    assert(output[24+124*6]==0 && output[24+125*6]==1 && output[24+127*6]==1 && output[15]==8 && output[2]==1);
+    resumed[8]=128;
+    assert(hf_reader_command(DATA_CMD_ST25TB_DUMP,9,resumed,output,sizeof(output),&size)==STATUS_PAR_ERR);
+    uid_b[2]=0x20;
     assert(hf_reader_command(DATA_CMD_ST25TB_INFO,0,NULL,output,sizeof(output),&size)==0);
     assert(output[9]==0);
     assert(hf_reader_command(DATA_CMD_ST25TB_DUMP,8,uid_b,output,sizeof(output),&size)==STATUS_NOT_IMPLEMENTED);

@@ -110,6 +110,18 @@ bool st25tb_tearoff_write_selected(uint8_t block, const uint8_t value[ST25TB_BLO
     return hf_radio_tearoff_write(frame, delay_us, request_to_write_cycles);
 }
 
+/* Block count of a readable tag, or zero. SRI512 has a six-bit product code;
+ * 0x1b also identifies ST25TB512-AC. These and ST25TB512-AT read blocks 0..15. */
+static unsigned readable_blocks(const uint8_t uid[ST25TB_UID_BYTES]) {
+    if (uid[0] != ST25TB_UID_FAMILY || uid[1] != ST25TB_UID_MANUFACTURER) return 0;
+    unsigned family = uid[ST25TB_UID_PRODUCT_OFFSET] >> ST25TB_PRODUCT_SHIFT;
+    if (uid[ST25TB_UID_PRODUCT_OFFSET] == ST25TB_PRODUCT_512_AT || family == ST25TB_PRODUCT_SRI512)
+        return ST25TB_BLOCK_COUNT;
+    if (family == ST25TB_PRODUCT_SRIX4K_A || family == ST25TB_PRODUCT_SRIX4K_B || family == ST25TB_PRODUCT_04K)
+        return ST25TB_BLOCK_COUNT_4K;
+    return 0;
+}
+
 uint16_t st25tb_reader_command(uint16_t command, const uint8_t *data,
         uint8_t *output, uint16_t *size) {
     uint8_t reply[HF_READER_FRAME_BYTES];
@@ -118,15 +130,12 @@ uint16_t st25tb_reader_command(uint16_t command, const uint8_t *data,
         command == DATA_CMD_ST25TB_READ_BLOCK || command == DATA_CMD_ST25TB_DUMP;
     uint16_t status = select_tag(uid, &chip, NULL, read_only);
     if (status) return status;
-    /* SRI512 uses a six-bit product code; 0x1b also identifies ST25TB512-AC.
-     * These and ST25TB512-AT read blocks 0..15 and system block 255. */
-    bool supported = uid[0] == ST25TB_UID_FAMILY && uid[1] == ST25TB_UID_MANUFACTURER &&
-        (uid[ST25TB_UID_PRODUCT_OFFSET] == ST25TB_PRODUCT_512_AT ||
-         (uid[ST25TB_UID_PRODUCT_OFFSET] >> ST25TB_PRODUCT_SHIFT) == ST25TB_PRODUCT_SRI512);
+    unsigned count = readable_blocks(uid);
+    bool supported = count != 0;
     if (command == DATA_CMD_ST25TB_INFO) {
         memcpy(output, uid, ST25TB_UID_BYTES);
         output[ST25TB_INFO_CHIP_ID_OFFSET] = chip;
-        output[ST25TB_INFO_BLOCK_COUNT_OFFSET] = supported ? ST25TB_BLOCK_COUNT : 0;
+        output[ST25TB_INFO_BLOCK_COUNT_OFFSET] = count;
         output[ST25TB_INFO_BLOCK_SIZE_OFFSET] = ST25TB_BLOCK_BYTES;
         *size = ST25TB_INFO_BYTES;
         return STATUS_HF_TAG_OK;
@@ -134,6 +143,8 @@ uint16_t st25tb_reader_command(uint16_t command, const uint8_t *data,
     if (memcmp(uid, data, ST25TB_UID_BYTES)) return STATUS_HF_ERR_STAT;
     if (!supported) return STATUS_NOT_IMPLEMENTED;
     if (command == DATA_CMD_ST25TB_READ_BLOCK) {
+        if (data[ST25TB_REQUEST_BLOCK_OFFSET] >= count && data[ST25TB_REQUEST_BLOCK_OFFSET] != ST25TB_SYSTEM_BLOCK)
+            return STATUS_PAR_ERR;
         status = read_block(data[ST25TB_REQUEST_BLOCK_OFFSET], reply);
         if (status) return status;
         memcpy(output, reply, ST25TB_BLOCK_BYTES);
@@ -166,24 +177,27 @@ uint16_t st25tb_reader_command(uint16_t command, const uint8_t *data,
         *size = ST25TB_BLOCK_BYTES;
         return memcmp(reply, value, ST25TB_BLOCK_BYTES) ? STATUS_HF_ERR_STAT : STATUS_HF_TAG_OK;
     }
-    hf_reader_snapshot(output, ST25TB_DUMP_FAMILY, uid, ST25TB_BLOCK_COUNT, size);
+    unsigned first = data[ST25TB_REQUEST_BLOCK_OFFSET];
+    if (first >= count) return STATUS_PAR_ERR;
+    hf_reader_snapshot(output, ST25TB_DUMP_FAMILY, uid, count, size);
     output[ST25TB_DUMP_CHIP_ID_OFFSET] = chip;
-    for (unsigned block = 0; block <= ST25TB_BLOCK_COUNT; block++) {
+    for (unsigned block = first; block <= count; block++) {
         if (hf_radio_expired()) {
             output[HF_READER_DUMP_RESULT_OFFSET] = HF_READER_DUMP_DEADLINE;
             break;
         }
-        status = read_block(block == ST25TB_BLOCK_COUNT ? ST25TB_SYSTEM_BLOCK : block, reply);
+        status = read_block(block == count ? ST25TB_SYSTEM_BLOCK : block, reply);
         if (status) {
             output[HF_READER_DUMP_STATUS_OFFSET] = status;
             output[HF_READER_DUMP_RESULT_OFFSET] = status == STATUS_BUSY
                 ? HF_READER_DUMP_DEADLINE : HF_READER_DUMP_PARTIAL;
             break;
         }
-        if (block == ST25TB_BLOCK_COUNT) {
+        if (block == count) {
             memcpy(output + ST25TB_DUMP_SYSTEM_OFFSET, reply, ST25TB_BLOCK_BYTES);
             output[HF_READER_DUMP_KNOWN_FIELDS_OFFSET] |= ST25TB_DUMP_SYSTEM_KNOWN;
-            output[HF_READER_DUMP_RESULT_OFFSET] = HF_READER_DUMP_COMPLETE;
+            /* A resumed dump only carries the tail; the host merges and decides completeness. */
+            if (!first) output[HF_READER_DUMP_RESULT_OFFSET] = HF_READER_DUMP_COMPLETE;
         } else {
             uint8_t *unit = output + HF_READER_HEADER_BYTES + block * HF_READER_UNIT_BYTES;
             unit[0] = 1;

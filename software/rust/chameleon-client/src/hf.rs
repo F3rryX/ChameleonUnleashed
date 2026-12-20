@@ -99,6 +99,19 @@ pub struct HfSnapshot {
 }
 
 impl HfSnapshot {
+    /// Adds the blocks of a later reader window that resumed this dump.
+    fn merge(&mut self, window: HfSnapshot) {
+        for (index, block) in window.memory.into_iter().enumerate() {
+            if self.memory[index].is_none() {
+                self.memory[index] = block;
+                self.locks[index] = window.locks[index];
+            }
+        }
+        self.system = self.system.or(window.system);
+        self.complete = self.memory.iter().all(Option::is_some) && self.system.is_some();
+        self.deadline = !self.complete && window.deadline;
+        self.status = if self.complete { 0 } else { window.status };
+    }
     pub fn decode(data: &[u8], expected: &HfTag) -> Result<Self> {
         if data.len() < 24
             || data[0] != 1
@@ -111,7 +124,7 @@ impl HfSnapshot {
         }
         let blocks = u16::from_be_bytes([data[12], data[13]]) as usize;
         if blocks == 0
-            || blocks > 64
+            || blocks > 128
             || data.len() != 24 + blocks * 6
             || &data[4..12] != expected.uid()
         {
@@ -124,7 +137,10 @@ impl HfSnapshot {
             return Err("Inconsistent reader snapshot metadata".into());
         }
         match expected {
-            HfTag::St25tb { blocks: 16, .. } if data[1] == 2 && blocks == 16 => (),
+            HfTag::St25tb {
+                blocks: count @ (16 | 128),
+                ..
+            } if data[1] == 2 && blocks == usize::from(*count) => (),
             HfTag::NfcV {
                 blocks: Some(count),
                 block_size: Some(4),
@@ -182,6 +198,9 @@ impl HfSnapshot {
         })
     }
 }
+
+/// Bounded number of 1.5-second reader windows spent on one 4-Kbit dump.
+const MAX_DUMP_WINDOWS: usize = 12;
 
 pub struct HfReader<'a> {
     client: &'a mut Client,
@@ -254,7 +273,7 @@ impl<'a> HfReader<'a> {
         let data = self
             .client
             .command(ST25TB_INFO, &[], Duration::from_secs(5))?;
-        if data.len() != 11 || data[10] != 4 || !matches!(data[9], 0 | 16) {
+        if data.len() != 11 || data[10] != 4 || !matches!(data[9], 0 | 16 | 128) {
             return Err("Invalid ST25TB identity".into());
         }
         Ok(HfTag::St25tb {
@@ -470,7 +489,10 @@ impl<'a> HfReader<'a> {
     }
     pub fn read(&mut self, tag: &HfTag, block: u16) -> Result<[u8; 4]> {
         let command = match tag {
-            HfTag::St25tb { blocks: 16, .. } if block < 16 || block == 255 => ST25TB_READ,
+            HfTag::St25tb {
+                blocks: count @ (16 | 128),
+                ..
+            } if block < u16::from(*count) || block == 255 => ST25TB_READ,
             HfTag::NfcV {
                 blocks: Some(count),
                 block_size: Some(4),
@@ -499,7 +521,60 @@ impl<'a> HfReader<'a> {
         Ok(data[1..5].try_into()?)
     }
 
+    /// A 4-Kbit dump exceeds one reader window: resume from the first unread block.
+    fn dump_resumed(&mut self, tag: &HfTag) -> Result<HfSnapshot> {
+        self.require(ST25TB_DUMP)?;
+        let mut merged: Option<HfSnapshot> = None;
+        for _ in 0..MAX_DUMP_WINDOWS {
+            let start = merged
+                .as_ref()
+                .and_then(|snapshot| snapshot.memory.iter().position(Option::is_none))
+                .map_or(if merged.is_some() { 127 } else { 0 }, |index| index);
+            let mut request = tag.uid().to_vec();
+            request.push(start as u8);
+            let (status, data) =
+                self.client
+                    .request(ST25TB_DUMP, &request, Duration::from_secs(5))?;
+            if data.len() < 24 {
+                return match merged {
+                    Some(snapshot) => Ok(snapshot),
+                    None => Err(DeviceError(status).into()),
+                };
+            }
+            let mut window = HfSnapshot::decode(&data, tag)?;
+            if status != 0 {
+                window.complete = false;
+                window.status = status.try_into()?;
+            }
+            let Some(snapshot) = merged.as_mut() else {
+                merged = Some(window);
+                if merged
+                    .as_ref()
+                    .is_some_and(|snapshot| snapshot.complete || !snapshot.deadline)
+                {
+                    break;
+                }
+                continue;
+            };
+            let known = |snapshot: &HfSnapshot| {
+                snapshot.memory.iter().flatten().count() + usize::from(snapshot.system.is_some())
+            };
+            let before = known(snapshot);
+            snapshot.merge(window);
+            if snapshot.complete || known(snapshot) == before || !snapshot.deadline {
+                break;
+            }
+            if self.cancelled() {
+                break;
+            }
+        }
+        merged.ok_or_else(|| "ST25TB dump returned no data".into())
+    }
+
     pub fn dump(&mut self, tag: &HfTag) -> Result<HfSnapshot> {
+        if matches!(tag, HfTag::St25tb { blocks: 128, .. }) {
+            return self.dump_resumed(tag);
+        }
         let mut request = tag.uid().to_vec();
         let command = match tag {
             HfTag::St25tb { blocks: 16, .. } => ST25TB_DUMP,

@@ -607,7 +607,9 @@ fn memory_text(snapshot: &HfSnapshot, color: bool) -> String {
     let uniform_locks = snapshot.locks.windows(2).all(|pair| pair[0] == pair[1]);
     for (index, block) in snapshot.memory.iter().enumerate() {
         if words {
-            let role = if snapshot.uid[..3] == [0xd0, 2, 0x33] && matches!(index, 5 | 6) {
+            let role = if (snapshot.uid[..3] == [0xd0, 2, 0x33] || snapshot.memory.len() == 128)
+                && matches!(index, 5 | 6)
+            {
                 "Counter"
             } else {
                 ""
@@ -652,6 +654,30 @@ fn export_nfc(snapshot: &HfSnapshot, defaults: bool) -> Result<String> {
     use nfc_native::formats::image::{Image, Model, layout};
     if !snapshot.complete || snapshot.memory.iter().any(Option::is_none) {
         return Err("Complete .nfc export requires every block; use .json for partial data".into());
+    }
+    if snapshot.protocol == "st25tb" && snapshot.memory.len() == 128 {
+        // The shared Flipper codec has no 4-Kbit model.
+        let system = snapshot.system.ok_or("ST25TB system block is unknown")?;
+        let kind = if snapshot.uid[2] >> 2 == 7 {
+            "4K"
+        } else {
+            "X4K"
+        };
+        let bytes = |data: &[u8]| {
+            data.iter()
+                .map(|byte| format!("{byte:02X}"))
+                .collect::<Vec<_>>()
+                .join(" ")
+        };
+        let mut text = format!(
+            "Filetype: Flipper NFC device\nVersion: 4\nDevice type: ST25TB\nUID: {}\nST25TB Type: {kind}\n",
+            bytes(&snapshot.uid)
+        );
+        for (index, block) in snapshot.memory.iter().flatten().enumerate() {
+            text.push_str(&format!("Block {index}: {}\n", bytes(block)));
+        }
+        text.push_str(&format!("System OTP Block: {}\n", bytes(&system)));
+        return Ok(text);
     }
     if snapshot.protocol == "st25tb" {
         if snapshot.uid[..3] != [0xd0, 2, 0x33] {
@@ -776,6 +802,33 @@ mod tests {
         assert_eq!(ui::without_colors(&memory_text(&snapshot, true)), plain);
         snapshot.uid[2] = 0x1b;
         assert!(!memory_text(&snapshot, false).contains("Counter"));
+    }
+
+    #[test]
+    fn st25tb_4k_export_matches_the_flipper_layout() {
+        let mut memory = vec![Some([0xff; 4]); 128];
+        memory[7] = Some([0x55, 0x85, 0x42, 0x19]);
+        let snapshot = HfSnapshot {
+            version: 1,
+            protocol: "st25tb".into(),
+            uid: [0xd0, 2, 0, 0x60, 0x33, 0x81, 0x19, 0xfe],
+            memory,
+            locks: vec![None; 128],
+            dsfid: None,
+            afi: None,
+            ic_ref: None,
+            chip_id: Some(0x5a),
+            system: Some([0xff, 0xff, 0xff, 0xfe]),
+            complete: true,
+            deadline: false,
+            status: 0,
+            tag_error: None,
+        };
+        let text = export_nfc(&snapshot, false).unwrap();
+        assert!(text.contains("UID: D0 02 00 60 33 81 19 FE\nST25TB Type: X4K\n"));
+        assert!(text.contains("Block 7: 55 85 42 19\n"));
+        assert!(text.contains("Block 127: FF FF FF FF\nSystem OTP Block: FF FF FF FE\n"));
+        assert!(memory_text(&snapshot, false).contains("  006  FFFFFFFF  Counter\n"));
     }
 
     #[test]
